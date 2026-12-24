@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://transitapp.example/schemas/voice-ticket.schema.json",
+  "title": "Transit Async Voice Ticket",
+  "description": "A privacy-minimized request envelope for acknowledging voice input quickly and dispatching work asynchronously.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "ticketId",
+    "sessionId",
+    "createdAt",
+    "interactionBudgetMs",
+    "task",
+    "dispatch",
+    "delivery",
+    "privacy"
+  ],
+  "properties": {
+    "ticketId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Globally unique idempotency key for this dispatched task."
+    },
+    "sessionId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "interactionBudgetMs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 299,
+      "default": 250,
+      "description": "Budget in milliseconds for acknowledgment and enqueueing; task execution continues asynchronously."
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "input"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "nearby_stops",
+            "route_lookup",
+            "arrival_lookup",
+            "service_alerts",
+            "feed_refresh"
+          ]
+        },
+        "input": {
+          "type": "object",
+          "description": "Typed, normalized task arguments; include coordinates only for a user-authorized nearby-stop request."
+        },
+        "deadlineAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "dispatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "queue",
+        "maxAttempts"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "const": "async"
+        },
+        "queue": {
+          "type": "string",
+          "minLength": 1
+        },
+        "maxAttempts": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        }
+      }
+    },
+    "delivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "acknowledgment"
+      ],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "in_session",
+            "push",
+            "poll"
+          ]
+        },
+        "acknowledgment": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        }
+      }
+    },
+    "privacy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "retainRawAudio"
+      ],
+      "properties": {
+        "retainRawAudio": {
+          "type": "boolean",
+          "const": false
+        },
+        "locationAuthorized": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

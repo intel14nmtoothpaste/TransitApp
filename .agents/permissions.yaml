@@ -1,0 +1,42 @@
+version: 1
+tiers:
+  tier_0:
+    name: auto_run
+    approval: none
+    notify: false
+    allowed:
+      - read_repository_files
+      - inspect_git_status
+      - run_local_static_checks
+      - run_local_unit_and_property_tests
+      - write_isolated_worktree_artifacts
+  tier_1:
+    name: reversible_notify
+    approval: after_action_notification
+    notify: true
+    allowed:
+      - edit_tracked_nonproduction_files
+      - create_local_branches_and_worktrees
+      - install_user_requested_local_tools
+      - create_local_build_artifacts
+      - make_reversible_local_configuration_changes
+  tier_2:
+    name: decision_inbox_hard_stop
+    approval: explicit_decision_card
+    notify: before_action
+    hard_stop: true
+    actions:
+      - edit_production_code
+      - delete_or_overwrite_user_data
+      - modify_global_credentials_or_permissions
+      - transmit_private_data_to_external_services
+      - incur_unapproved_cost
+      - publish_or_push_changes
+      - merge_or_deploy
+      - change_live_transit_feeds_or_endpoints
+    require:
+      - bounded_scope
+      - expected_effect
+      - rollback_or_recovery
+      - explicit_approval
+    on_missing_decision: do_not_execute

@@ -1,0 +1,25 @@
+version: 1
+coordination:
+  worker_to_worker_chat: denied
+  communication_path: orchestrator_only
+workspace:
+  isolation: one_git_worktree_per_worker
+  shared_checkout_writes: denied
+  branch_per_worker: required
+budget:
+  unit: USD
+  per_leg_reset_cap: 15
+  on_cap_reached: stop_and_request_decision
+  reset_requires: orchestrator_approval
+handoff:
+  accepted_artifacts:
+    - commit
+    - patch
+    - test_report
+  require_clean_git_status: true
+  reject_dirty_or_untracked_files: true
+  include:
+    - artifact_manifest
+    - changed_paths
+    - proof_gate_result
+  worker_may_not_claim_uncommitted_changes_as_handed_off: true
