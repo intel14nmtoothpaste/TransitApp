@@ -20,7 +20,9 @@ final class CachedTransitSnapshot {
 /// Runtime coordinator for transit refreshes, provider health, and cached fallback behavior.
 @MainActor
 final class TransitStore: ObservableObject {
-    @Published private(set) var snapshot = TransitSnapshot()
+    @Published private(set) var snapshot = TransitSnapshot() {
+        didSet { nearbyStopIndex = nil }
+    }
     @Published private(set) var feedStatuses: [FeedStatus] = []
     @Published private(set) var isRefreshing = false
     @Published private(set) var dataHealth: FeedHealth = .unknown
@@ -29,6 +31,7 @@ final class TransitStore: ObservableObject {
 
     private let registry: TransitProviderRegistry
     private let client: TransitHTTPClient
+    private var nearbyStopIndex: TransitNearbyStopIndex?
     private var modelContext: ModelContext?
     private var refreshTask: Task<Void, Never>?
 
@@ -99,18 +102,14 @@ final class TransitStore: ObservableObject {
     /// Returns stops within a radius of a coordinate, sorted by proximity.
     func nearbyStops(around coordinate: CLLocationCoordinate2D, radius: CLLocationDistance = 1_500) -> [TransitStop] {
         guard radius > 0 else { return [] }
-
-        let origin = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-        let nearby = snapshot.stops.reduce(into: [(stop: TransitStop, distance: CLLocationDistance)]()) { partial, stop in
-            let stopLocation = CLLocation(latitude: stop.coordinate.latitude, longitude: stop.coordinate.longitude)
-            let distance = origin.distance(from: stopLocation)
-            guard distance <= radius else { return }
-            partial.append((stop, distance))
+        let index: TransitNearbyStopIndex
+        if let nearbyStopIndex {
+            index = nearbyStopIndex
+        } else {
+            index = TransitNearbyStopIndex(stops: snapshot.stops)
+            nearbyStopIndex = index
         }
-
-        return nearby
-            .sorted { $0.distance < $1.distance }
-            .map(\.stop)
+        return index.search(around: coordinate, radius: radius, stops: snapshot.stops)
     }
 
     private func loadCache() {
@@ -134,6 +133,152 @@ final class TransitStore: ObservableObject {
         } catch {
             lastError = "Transit data refreshed, but could not be saved locally: \(error.localizedDescription)"
         }
+    }
+}
+
+struct TransitNearbyStopIndex: Sendable {
+    private struct Cell: Hashable, Sendable {
+        let latitude: Int
+        let longitude: Int
+    }
+
+    private struct Bounds {
+        let minimumLatitude: Double
+        let maximumLatitude: Double
+        let longitudeRanges: [(Double, Double)]
+        let includesAllLongitudes: Bool
+        let includesAllStops: Bool
+
+        init(around coordinate: CLLocationCoordinate2D, radius: CLLocationDistance) {
+            let earthRadius = 6_330_000.0
+            let latitude = coordinate.latitude
+            let longitude = coordinate.longitude
+            guard Self.isValid(latitude, longitude), radius.isFinite, radius > 0 else {
+                minimumLatitude = -90
+                maximumLatitude = 90
+                longitudeRanges = [(-180, 180)]
+                includesAllLongitudes = true
+                includesAllStops = true
+                return
+            }
+            let angularRadius = radius / earthRadius
+            guard angularRadius < .pi else {
+                minimumLatitude = -90
+                maximumLatitude = 90
+                longitudeRanges = [(-180, 180)]
+                includesAllLongitudes = true
+                includesAllStops = true
+                return
+            }
+            let latitudeDelta = angularRadius * 180 / .pi
+            minimumLatitude = max(-90, latitude - latitudeDelta)
+            maximumLatitude = min(90, latitude + latitudeDelta)
+            let latitudeRadians = latitude * .pi / 180
+            if angularRadius >= .pi / 2 - abs(latitudeRadians) {
+                longitudeRanges = [(-180, 180)]
+                includesAllLongitudes = true
+            } else {
+                let longitudeDelta = asin(sin(angularRadius) / cos(latitudeRadians)) * 180 / .pi
+                let center = Self.normalizedLongitude(longitude)
+                let lower = center - longitudeDelta
+                let upper = center + longitudeDelta
+                if lower < -180 {
+                    longitudeRanges = [(-180, upper), (lower + 360, 180)]
+                } else if upper > 180 {
+                    longitudeRanges = [(-180, upper - 360), (lower, 180)]
+                } else {
+                    longitudeRanges = [(lower, upper)]
+                }
+                includesAllLongitudes = false
+            }
+            includesAllStops = false
+        }
+
+        static func isValid(_ latitude: Double, _ longitude: Double) -> Bool {
+            latitude.isFinite && longitude.isFinite &&
+                (-90...90).contains(latitude) && (-180...180).contains(longitude)
+        }
+
+        static func normalizedLongitude(_ longitude: Double) -> Double {
+            let wrapped = (longitude + 180).truncatingRemainder(dividingBy: 360)
+            return (wrapped < 0 ? wrapped + 360 : wrapped) - 180
+        }
+    }
+
+    private let cellSize = 0.01
+    private let buckets: [Cell: [Int]]
+    private let invalidStopIndices: [Int]
+
+    init(stops: [TransitStop]) {
+        var buckets: [Cell: [Int]] = [:]
+        var invalidStopIndices: [Int] = []
+        for (index, stop) in stops.enumerated() {
+            let latitude = stop.coordinate.latitude
+            let longitude = stop.coordinate.longitude
+            guard Bounds.isValid(latitude, longitude) else {
+                invalidStopIndices.append(index)
+                continue
+            }
+            let cell = Cell(
+                latitude: Int(floor((latitude + 90) / cellSize)),
+                longitude: min(35_999, Int(floor((Bounds.normalizedLongitude(longitude) + 180) / cellSize)))
+            )
+            buckets[cell, default: []].append(index)
+        }
+        self.buckets = buckets
+        self.invalidStopIndices = invalidStopIndices
+    }
+
+    func search(
+        around coordinate: CLLocationCoordinate2D,
+        radius: CLLocationDistance,
+        stops: [TransitStop]
+    ) -> [TransitStop] {
+        guard radius > 0 else { return [] }
+        let candidateIndices = candidateIndices(around: coordinate, radius: radius, stops: stops)
+        let origin = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        let nearby = candidateIndices.compactMap { index -> (stop: TransitStop, distance: CLLocationDistance)? in
+            let stop = stops[index]
+            let stopLocation = CLLocation(latitude: stop.coordinate.latitude, longitude: stop.coordinate.longitude)
+            let distance = origin.distance(from: stopLocation)
+            return distance <= radius ? (stop, distance) : nil
+        }
+        return nearby.sorted { $0.distance < $1.distance }.map(\.stop)
+    }
+
+    private func candidateIndices(
+        around coordinate: CLLocationCoordinate2D,
+        radius: CLLocationDistance,
+        stops: [TransitStop]
+    ) -> [Int] {
+        let bounds = Bounds(around: coordinate, radius: radius)
+        guard !bounds.includesAllStops else { return Array(stops.indices) }
+
+        let minimumLatitudeCell = Int(floor((bounds.minimumLatitude + 90) / cellSize))
+        let maximumLatitudeCell = min(18_000, Int(floor((bounds.maximumLatitude + 90) / cellSize)))
+        let latitudeCells = minimumLatitudeCell...maximumLatitudeCell
+        let longitudeCellRanges: [ClosedRange<Int>]
+        if bounds.includesAllLongitudes {
+            longitudeCellRanges = [0...35_999]
+        } else {
+            longitudeCellRanges = bounds.longitudeRanges.compactMap { range in
+                let lower = max(0, Int(floor((range.0 + 180) / cellSize)))
+                let upper = min(35_999, Int(floor((range.1 + 180) / cellSize)))
+                return lower <= upper ? lower...upper : nil
+            }
+        }
+        let cellCount = latitudeCells.count * longitudeCellRanges.reduce(0) { $0 + $1.count }
+        guard cellCount <= max(1_000, buckets.count * 2) else { return Array(stops.indices) }
+
+        var indices = invalidStopIndices
+        for latitude in latitudeCells {
+            for longitudeRange in longitudeCellRanges {
+                for longitude in longitudeRange {
+                    indices.append(contentsOf: buckets[Cell(latitude: latitude, longitude: longitude)] ?? [])
+                }
+            }
+        }
+        return indices
     }
 }
 

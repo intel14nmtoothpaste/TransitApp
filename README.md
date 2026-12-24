@@ -16,7 +16,7 @@ The app is intentionally split into a few core responsibilities:
 
 - `TransitDomain.swift` defines the transport domain model: stops, routes, arrivals, feed status, and error semantics.
 - `TransitAPI.swift` contains the feed catalog, HTTP client, adapter protocol, provider registry, and merge logic.
-- `TransitRepository.swift` owns the runtime store: refresh orchestration, cache handling, nearby-stop filtering, and favorites persistence.
+- `TransitRepository.swift` owns the runtime store: refresh orchestration, cache handling, indexed nearby-stop filtering, and favorites persistence. Nearby-stop results use a cached geographic grid for candidate selection, followed by exact Core Location distance checks.
 - `TransitViews.swift` renders the SwiftUI experience: map, routes, alerts, and settings flows.
 - `LocationStore.swift` handles permission prompts and location updates.
 
@@ -34,6 +34,13 @@ If you want to validate logic without launching the UI, use the Swift test targe
 
 ```bash
 xcodebuild -project TransitApp.xcodeproj -scheme TransitApp -destination 'platform=iOS Simulator,name=Any iOS Simulator Device' test
+```
+
+The deterministic nearby-stop benchmark compares the indexed search with the previous linear scan, checks seeded edge cases, and reports index-build time, query latency, and resident-memory growth:
+
+```bash
+swiftc TransitApp/TransitDomain.swift TransitApp/TransitAggregation.swift TransitApp/TransitAPI.swift TransitApp/TransitRepository.swift Benchmarks/nearby-stops.swift -o /tmp/transit-nearby-benchmark
+/tmp/transit-nearby-benchmark
 ```
 
 ## Extending the catalog
