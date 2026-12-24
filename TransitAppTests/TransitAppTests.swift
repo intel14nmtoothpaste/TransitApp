@@ -168,6 +168,54 @@ struct TransitAppTests {
         #expect(withinOnly.count == 1)
         #expect(withinOnly.first?.id == "near")
     }
+
+    @Test func nearbyStopIndexMatchesLinearSearchAcrossDeterministicEdgeCases() {
+        var seed: UInt64 = 0xA5A5_1234_89AB_CDEF
+        var stops = (0..<1_500).map { index -> TransitStop in
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let latitude = -89.9 + Double(seed >> 11) / Double(1 << 53) * 179.8
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let longitude = -179.9 + Double(seed >> 11) / Double(1 << 53) * 359.8
+            return TransitStop(
+                id: "random-\(index)",
+                name: "Random \(index)",
+                coordinate: Coordinate(latitude: latitude, longitude: longitude),
+                provider: "Test"
+            )
+        }
+        stops += [
+            TransitStop(id: "dateline-east", name: "Dateline east", coordinate: Coordinate(latitude: 0, longitude: 179.999), provider: "Test"),
+            TransitStop(id: "dateline-west", name: "Dateline west", coordinate: Coordinate(latitude: 0, longitude: -179.999), provider: "Test"),
+            TransitStop(id: "north-pole", name: "North pole", coordinate: Coordinate(latitude: 89.999, longitude: 0), provider: "Test"),
+            TransitStop(id: "invalid", name: "Invalid", coordinate: Coordinate(latitude: .nan, longitude: 0), provider: "Test")
+        ]
+        let index = TransitNearbyStopIndex(stops: stops)
+        let radii: [CLLocationDistance] = [0, -1, 1, 100, 1_500, 50_000, 500_000, 10_000_000, .infinity, .nan]
+        var queries: [(CLLocationCoordinate2D, CLLocationDistance)] = [
+            (CLLocationCoordinate2D(latitude: 0, longitude: 179.999), 1_500),
+            (CLLocationCoordinate2D(latitude: 89.99, longitude: 45), 5_000),
+            (CLLocationCoordinate2D(latitude: -90, longitude: -180), 20_000),
+            (CLLocationCoordinate2D(latitude: .nan, longitude: 0), 1_500),
+            (CLLocationCoordinate2D(latitude: 91, longitude: 0), 1_500)
+        ]
+        for queryIndex in 0..<180 {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let latitude = -90 + Double(seed >> 11) / Double(1 << 53) * 180
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            let longitude = -180 + Double(seed >> 11) / Double(1 << 53) * 360
+            queries.append((CLLocationCoordinate2D(latitude: latitude, longitude: longitude), radii[queryIndex % radii.count]))
+        }
+
+        for (coordinate, radius) in queries {
+            let origin = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+            let expected = Set(stops.compactMap { stop -> String? in
+                let location = CLLocation(latitude: stop.coordinate.latitude, longitude: stop.coordinate.longitude)
+                return radius > 0 && origin.distance(from: location) <= radius ? stop.id : nil
+            })
+            let actual = Set(index.search(around: coordinate, radius: radius, stops: stops).map(\.id))
+            #expect(actual == expected)
+        }
+    }
 }
 
 private final class MockURLProtocol: URLProtocol {
