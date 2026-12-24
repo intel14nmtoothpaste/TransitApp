@@ -1,0 +1,20 @@
+# Copy only after confirming the installed OMP model configuration schema.
+# Do not place API keys in this file; resolve credentials from the environment.
+tiers:
+  tier_1_planner:
+    role: planner
+    provider: "<choose-supported-provider>"
+    model: "<choose-planner-model>"
+    credential_env: "<provider-api-key-variable>"
+  tier_2_worker:
+    role: worker
+    provider: deepseek
+    model: "deepseek-v4.1-flash"
+    credential_env: DEEPSEEK_API_KEY
+  tier_3_local:
+    role: local_fallback
+    provider: ollama
+    endpoint: "http://127.0.0.1:11434"
+    model: "<select-an-installed-model>"
+    discovery_command: "ollama list"
+    credential_env: null
